@@ -17,7 +17,7 @@ scripts/
 ## Updating a scraper
 
 1. Edit the script under `scrapers/` (for example `scrapers/hianime.js`).
-2. Bump the scraper's `version` and the top-level `version` in `manifest.json` using `X.Y` format (e.g. `"1.3"` → `"1.4"` for fixes/domains, `"2.0"` for major rewrites or new providers).
+2. Bump the scraper's `version` and the top-level `version` in `manifest.json`.
 3. Validate locally:
    ```bash
    node scripts/validate.mjs
