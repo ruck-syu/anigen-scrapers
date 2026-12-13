@@ -1,13 +1,13 @@
 {
   "runtimeVersion": 1,
-  "version": "3.1",
+  "version": 4,
   "defaultScraper": "hianime",
   "scrapers": [
     {
       "id": "hianime",
       "name": "HiAnime",
       "host": "hianime.fm",
-      "version": "3.1",
+      "version": 4,
       "script": "scrapers/hianime.js",
       "idPattern": "-\\d+$",
       "notes": "Fix stream decoding for large (>10KB) embed payloads with many subtitle tracks and add ZokoStream server fallback"
