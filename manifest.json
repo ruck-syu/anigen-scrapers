@@ -1,16 +1,16 @@
 {
   "runtimeVersion": 1,
-  "version": 2,
+  "version": 3,
   "defaultScraper": "hianime",
   "scrapers": [
     {
       "id": "hianime",
       "name": "HiAnime",
       "host": "hianime.fm",
-      "version": 2,
+      "version": 3,
       "script": "scrapers/hianime.js",
       "idPattern": "-\\d+$",
-      "notes": "Update HiAnime canonical domain to hianime.fm and broaden Cloudflare detection (ani-cli 5.1.5 base)"
+      "notes": "Fix stream decoding for large (>10KB) embed payloads with many subtitle tracks and add ZokoStream server fallback"
     }
   ]
 }

@@ -27,7 +27,7 @@ const SELECTORS = {
   serverItem: '.server-item',
 };
 
-const SERVER_NAMES = ['ZokoAnime'];
+const SERVER_NAMES = ['ZokoAnime', 'ZokoStream'];
 const TRANSLATION_TYPE = 'sub';
 const EMBED_BLOB_PATTERN = /window\.__P="([^"]*)"/;
 const EMBED_XOR_KEY = 'otaku-embed-v1';
@@ -63,14 +63,62 @@ async function fetchHtmlFragment(url) {
   return typeof data.html === 'string' ? data.html : '';
 }
 
-function deobfuscate(blob) {
-  const bytes = host.base64DecodeBytes(blob);
-  const key = host.utf8Encode(EMBED_XOR_KEY);
-  const out = new Array(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    out[i] = bytes[i] ^ key[i % key.length];
+function trimIncompleteUtf8Tail(buf) {
+  const len = buf.length;
+  if (len === 0) return { safe: buf, rest: [] };
+  // Walk back up to 3 continuation bytes (10xxxxxx) to find the last lead byte.
+  let lead = len - 1;
+  let cont = 0;
+  while (lead >= 0 && cont < 3 && (buf[lead] & 0xc0) === 0x80) {
+    lead--;
+    cont++;
   }
-  return host.utf8Decode(out);
+  if (lead < 0) return { safe: buf, rest: [] };
+  const b = buf[lead];
+  let expected = 1;
+  if ((b & 0x80) === 0) expected = 1;
+  else if ((b & 0xe0) === 0xc0) expected = 2;
+  else if ((b & 0xf0) === 0xe0) expected = 3;
+  else if ((b & 0xf8) === 0xf0) expected = 4;
+
+  const have = len - lead;
+  if (have < expected) {
+    return { safe: buf.slice(0, lead), rest: buf.slice(lead) };
+  }
+  return { safe: buf, rest: [] };
+}
+
+function deobfuscate(blob) {
+  // Decode and XOR in <= 4500-byte chunks so byte arrays stay well below
+  // js_interpreter's 10,000-element sparse-array threshold.
+  const clean = String(blob || '').replace(/\s+/g, '');
+  const key = host.utf8Encode(EMBED_XOR_KEY);
+  const keyLen = key.length;
+  const CHUNK_CHARS = 6000; // multiple of 4 -> 4500 decoded bytes per chunk
+
+  let out = '';
+  let pending = [];
+  let offset = 0;
+
+  for (let pos = 0; pos < clean.length; pos += CHUNK_CHARS) {
+    const isLast = pos + CHUNK_CHARS >= clean.length;
+    const bytes = host.base64DecodeBytes(clean.slice(pos, pos + CHUNK_CHARS));
+    const buf = pending.slice();
+    for (let i = 0; i < bytes.length; i++) {
+      buf.push(bytes[i] ^ key[(offset + i) % keyLen]);
+    }
+    offset += bytes.length;
+
+    if (isLast) {
+      if (buf.length > 0) out += host.utf8Decode(buf);
+      pending = [];
+    } else {
+      const split = trimIncompleteUtf8Tail(buf);
+      if (split.safe.length > 0) out += host.utf8Decode(split.safe);
+      pending = split.rest;
+    }
+  }
+  return out;
 }
 
 async function resolveEmbed(embedUrl) {
