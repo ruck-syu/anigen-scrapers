@@ -1,16 +1,16 @@
 {
   "runtimeVersion": 1,
-  "version": 1,
+  "version": 2,
   "defaultScraper": "hianime",
   "scrapers": [
     {
       "id": "hianime",
       "name": "HiAnime",
-      "host": "hianime.at",
-      "version": 1,
+      "host": "hianime.fm",
+      "version": 2,
       "script": "scrapers/hianime.js",
       "idPattern": "-\\d+$",
-      "notes": "Port of the hianime scraper from ani-cli 5.1.5"
+      "notes": "Update HiAnime canonical domain to hianime.fm and broaden Cloudflare detection (ani-cli 5.1.5 base)"
     }
   ]
 }

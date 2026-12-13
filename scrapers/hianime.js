@@ -11,7 +11,7 @@
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-const BASE_URL = 'https://hianime.at';
+const BASE_URL = 'https://hianime.fm';
 const SEARCH_URL = '{base}/search?keyword={query}';
 const EPISODES_URL = '{base}/api/theme/episode/list/{id}';
 const SERVERS_URL = '{base}/api/theme/episode/servers?episodeId={episodeId}';
@@ -46,13 +46,16 @@ async function fetchText(url, referer) {
   const headers = { 'User-Agent': USER_AGENT };
   if (referer) headers['Referer'] = referer;
   const res = await host.httpGet(url, headers);
-  if (res.body && res.body.indexOf('<title>Just a moment') !== -1) {
+  const body = res.body || '';
+  if (
+    /<title>\s*(just a moment|attention required!\s*\|\s*cloudflare)/i.test(body)
+  ) {
     throw new Error('Blocked by Cloudflare');
   }
   if (res.status < 200 || res.status >= 300) {
     throw new Error('HTTP ' + res.status + ' from ' + url);
   }
-  return res.body;
+  return body;
 }
 
 async function fetchHtmlFragment(url) {
