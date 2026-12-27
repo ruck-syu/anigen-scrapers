@@ -1,16 +1,18 @@
 {
   "runtimeVersion": 1,
-  "version": 4,
+  "version": 5,
+  "versionName": "4.2",
   "defaultScraper": "hianime",
   "scrapers": [
     {
       "id": "hianime",
       "name": "HiAnime",
       "host": "hianime.fm",
-      "version": 4,
+      "version": 5,
+      "versionName": "4.2",
       "script": "scrapers/hianime.js",
       "idPattern": "-\\d+$",
-      "notes": "Fix stream decoding for large (>10KB) embed payloads with many subtitle tracks and add ZokoStream server fallback"
+      "notes": "Add sub/dub audio selection and embedded intro/outro skip-time fallback"
     }
   ]
 }

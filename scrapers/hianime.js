@@ -5,6 +5,8 @@
 //   host.httpPost(url, body, headers)
 //   host.htmlSelect(markup, selector)
 //   host.htmlSelectOne(markup, selector)
+//   host.htmlExtract(markup, selector, fields, options?)
+//   host.xorBase64Utf8(blob, key)
 //   host.base64Decode / base64Encode / base64DecodeBytes / base64EncodeBytes
 //   host.utf8Encode / utf8Decode / md5 / sha256 / hmacSha256
 //   host.urlEncode / parseUrl
@@ -28,7 +30,6 @@ const SELECTORS = {
 };
 
 const SERVER_NAMES = ['ZokoAnime', 'ZokoStream'];
-const TRANSLATION_TYPE = 'sub';
 const EMBED_BLOB_PATTERN = /window\.__P="([^"]*)"/;
 const EMBED_XOR_KEY = 'otaku-embed-v1';
 
@@ -89,6 +90,9 @@ function trimIncompleteUtf8Tail(buf) {
 }
 
 function deobfuscate(blob) {
+  if (typeof host.xorBase64Utf8 === 'function') {
+    return host.xorBase64Utf8(String(blob || ''), EMBED_XOR_KEY);
+  }
   // Decode and XOR in <= 4500-byte chunks so byte arrays stay well below
   // js_interpreter's 10,000-element sparse-array threshold.
   const clean = String(blob || '').replace(/\s+/g, '');
@@ -144,6 +148,31 @@ async function resolveEmbed(embedUrl) {
     result.malId = malMatch[1];
   }
 
+  if (typeof player.default_audio === 'string' && player.default_audio.length > 0) {
+    result.defaultAudio = String(player.default_audio);
+  }
+
+  const skip = player.skip;
+  if (skip && typeof skip === 'object') {
+    const skips = [];
+    for (const key of ['intro', 'outro']) {
+      const segment = skip[key];
+      if (
+        segment &&
+        Number.isFinite(segment.start) &&
+        Number.isFinite(segment.end) &&
+        segment.end > segment.start
+      ) {
+        skips.push({
+          type: key === 'intro' ? 'op' : 'ed',
+          start: segment.start,
+          end: segment.end,
+        });
+      }
+    }
+    if (skips.length > 0) result.skips = JSON.stringify(skips);
+  }
+
   if (Array.isArray(player.subtitles)) {
     const tracks = [];
     for (const s of player.subtitles) {
@@ -171,8 +200,78 @@ async function resolveEmbed(embedUrl) {
   return result;
 }
 
+function extractSlugFromHref(href) {
+  let path = String(href);
+  const q = path.indexOf('?');
+  if (q !== -1) path = path.slice(0, q);
+  const h = path.indexOf('#');
+  if (h !== -1) path = path.slice(0, h);
+  const proto = path.indexOf('//');
+  if (proto !== -1 && (proto === 0 || path.charCodeAt(proto - 1) === 58)) {
+    const slash = path.indexOf('/', proto + 2);
+    if (slash === -1) return '';
+    path = path.slice(slash);
+  }
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end--;
+  if (end === 0) return '';
+  const lastSlash = path.lastIndexOf('/', end - 1);
+  return path.slice(lastSlash + 1, end);
+}
+
 async function search(query) {
   const page = await fetchText(buildUrl(SEARCH_URL, { query: query }));
+
+  if (typeof host.htmlExtract === 'function') {
+    const extracted = host.htmlExtract(page, SELECTORS.searchItem, {
+      titleAttr: { selector: SELECTORS.searchTitle, attr: 'title' },
+      titleText: { selector: SELECTORS.searchTitle, text: true, trim: true },
+      href: { selector: SELECTORS.searchTitle, attr: 'href' },
+      jname: {
+        selector: SELECTORS.searchTitle,
+        attr: SELECTORS.searchJapaneseTitleAttr,
+        trim: true,
+      },
+      thumbnail: {
+        selector: SELECTORS.searchPoster,
+        firstAttr: ['data-src', 'src'],
+      },
+      ticks: {
+        selector: SELECTORS.searchEpisodes,
+        all: true,
+        text: true,
+        trim: true,
+      },
+      type: { selector: SELECTORS.searchType, text: true, trim: true },
+    });
+
+    const results = [];
+    for (const item of extracted) {
+      if (!item.href) continue;
+      const slug = extractSlugFromHref(item.href);
+      if (!slug) continue;
+
+      let maxEpisodes = null;
+      const ticks = item.ticks || [];
+      for (const tick of ticks) {
+        const n = parseInt(tick, 10);
+        if (!isNaN(n) && (maxEpisodes === null || n > maxEpisodes)) {
+          maxEpisodes = n;
+        }
+      }
+
+      results.push({
+        title: item.titleAttr || item.titleText || '',
+        url: slug,
+        thumbnail: item.thumbnail || null,
+        japaneseTitle: item.jname || null,
+        episodes: maxEpisodes,
+        type: item.type || null,
+      });
+    }
+    return results;
+  }
+
   const items = host.htmlSelect(page, SELECTORS.searchItem);
 
   const results = [];
@@ -227,8 +326,28 @@ async function getEpisodes(animeId) {
   const numericId = parts[parts.length - 1];
   const html = await fetchHtmlFragment(buildUrl(EPISODES_URL, { id: numericId }));
 
+  if (typeof host.htmlExtract === 'function') {
+    return host.htmlExtract(
+      html,
+      SELECTORS.episodeItem,
+      {
+        number: { attr: 'data-number', trim: true },
+        url: { attr: 'data-id', trim: true },
+        href: { attr: 'href' },
+      },
+      {
+        requireNonEmpty: ['number', 'url'],
+        filterContains: { field: 'href', value: '/watch/' + animeId + '?' },
+        sortNumeric: 'number',
+        omit: ['href'],
+      },
+    );
+  }
+
   const items = host.htmlSelect(html, SELECTORS.episodeItem);
   const episodes = [];
+  let needsSort = false;
+  let prevNum = null;
   for (const item of items) {
     const attrs = item.attrs || {};
     const number = attrs['data-number'];
@@ -239,20 +358,27 @@ async function getEpisodes(animeId) {
     if (!number || !id || href.indexOf('/watch/' + animeId + '?') === -1) {
       continue;
     }
+    const parsed = parseFloat(number);
+    if (!isNaN(parsed)) {
+      if (prevNum !== null && parsed < prevNum) needsSort = true;
+      prevNum = parsed;
+    }
     episodes.push({ number: String(number), url: String(id) });
   }
 
-  episodes.sort((a, b) => {
-    const x = parseFloat(a.number);
-    const y = parseFloat(b.number);
-    if (!isNaN(x) && !isNaN(y)) return x - y;
-    return 0;
-  });
+  if (needsSort) {
+    episodes.sort((a, b) => {
+      const x = parseFloat(a.number);
+      const y = parseFloat(b.number);
+      if (!isNaN(x) && !isNaN(y)) return x - y;
+      return 0;
+    });
+  }
 
   return episodes;
 }
 
-async function getStreamLink(animeId, episodeNumber, episodeId) {
+async function getStreamLink(animeId, episodeNumber, episodeId, audio) {
   let epId = episodeId || null;
   if (!epId) {
     const episodes = await getEpisodes(animeId);
@@ -269,23 +395,53 @@ async function getStreamLink(animeId, episodeNumber, episodeId) {
   const html = await fetchHtmlFragment(
     buildUrl(SERVERS_URL, { episodeId: epId }),
   );
-  const allServers = host.htmlSelect(html, SELECTORS.serverItem);
-  const servers = allServers.filter(
-    (s) => s.attrs && s.attrs['data-type'] === TRANSLATION_TYPE,
+  const allServers =
+    typeof host.htmlExtract === 'function'
+      ? host.htmlExtract(html, SELECTORS.serverItem, {
+          type: { attr: 'data-type' },
+          name: { attr: 'data-server-name' },
+          hash: { attr: 'data-hash' },
+        })
+      : host.htmlSelect(html, SELECTORS.serverItem).map((server) => {
+          const attrs = server.attrs || {};
+          return {
+            type: attrs['data-type'],
+            name: attrs['data-server-name'],
+            hash: attrs['data-hash'],
+          };
+        });
+  const servers = allServers.filter((server) => {
+    const hash = server.hash;
+    return (
+      SERVER_NAMES.indexOf(server.name) !== -1 &&
+      typeof hash === 'string' &&
+      hash.trim().length > 0
+    );
+  });
+  const availableAudio = ['sub', 'dub'].filter((type) =>
+    servers.some((server) => server.type === type),
   );
+  const lookupOrder = audio === 'dub' ? ['dub', 'sub'] : ['sub', 'dub'];
 
-  for (const name of SERVER_NAMES) {
-    for (const server of servers) {
-      const attrs = server.attrs || {};
-      const hash = attrs['data-hash'];
-      if (attrs['data-server-name'] !== name || !hash) continue;
-      try {
-        const embedUrl = host.base64Decode(hash);
-        const result = await resolveEmbed(embedUrl);
-        if (result) return result;
-      } catch (_) {
-        // Try the next server
-        continue;
+  for (const type of lookupOrder) {
+    const serversForType = servers.filter((server) => server.type === type);
+    for (const name of SERVER_NAMES) {
+      for (const server of serversForType) {
+        if (server.name !== name) continue;
+        try {
+          const embedUrl = host.base64Decode(server.hash);
+          const result = await resolveEmbed(embedUrl);
+          if (result) {
+            result.audio = type;
+            if (availableAudio.length > 0) {
+              result.availableAudio = JSON.stringify(availableAudio);
+            }
+            return result;
+          }
+        } catch (_) {
+          // Try the next server
+          continue;
+        }
       }
     }
   }

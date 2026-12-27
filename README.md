@@ -17,7 +17,7 @@ scripts/
 ## Updating a scraper
 
 1. Edit the script under `scrapers/` (for example `scrapers/hianime.js`).
-2. Bump the scraper's `version` and the top-level `version` in `manifest.json`.
+2. Bump the scraper's `versionName` and the top-level `versionName` in `manifest.json` using canonical `X.Y` strings (e.g. `"4.1"` → `"4.2"` for fixes or domain changes, `"5.0"` for major rewrites; minor is an integer so `"4.10"` is newer than `"4.9"`, and leading zeros like `"4.05"` are not allowed). Also increment the integer `version` fields when shipping script changes so older Anigen builds (<= v1.6.7) pick up the update too.
 3. Validate locally:
    ```bash
    node scripts/validate.mjs
@@ -36,11 +36,18 @@ globalThis.scraper = {
   async getEpisodes(animeId) {
     // Return: [{ number, url }]
   },
-  async getStreamLink(animeId, episodeNumber, episodeId) {
-    // Return: { url, referer?, userAgent?, subtitle?, subtitles?, malId? } | null
+  async getStreamLink(animeId, episodeNumber, episodeId, audio) {
+    // audio is optional. HiAnime defaults to 'sub' and falls back to it if 'dub' fails.
+    // Return: { url, referer?, userAgent?, subtitle?, subtitles?, malId?,
+    //           audio?, availableAudio?, defaultAudio?, skips? } | null
   },
 };
 ```
+
+- `audio` is the resolved stream's audio type (`'sub'` or `'dub'`).
+- `availableAudio` is a JSON-encoded array of audio types with eligible servers, ordered sub then dub.
+- `defaultAudio` is the embedded player's default audio identifier.
+- `skips` is a JSON-encoded array of embedded skip intervals with `type` (`'op'` for intro or `'ed'` for outro), `start` and `end` in seconds.
 
 ### Host bridge (`host.*`)
 
@@ -52,6 +59,8 @@ Anigen exposes a `host` global to every scraper script:
 | `await host.httpPost(url, body, headers?)` | HTTP POST -> `{ status, body, headers, url }` |
 | `host.htmlSelect(markup, selector)` | CSS query -> `[{ text, html, attrs }]` |
 | `host.htmlSelectOne(markup, selector)` | First CSS match -> `{ text, html, attrs } \| null` |
+| `host.htmlExtract(markup, selector, fields, options?)` | Single-pass CSS extraction (`attr`, `firstAttr`, `text`, `html`, `all`, `trim`) with optional filtering/numeric sort |
+| `host.xorBase64Utf8(blob, key)` | Base64-decode, repeating-key XOR, and UTF-8 decode in host code |
 | `host.base64Decode(str)` / `host.base64Encode(str)` | UTF-8 base64 string helpers |
 | `host.base64DecodeBytes(str)` / `host.base64EncodeBytes(bytes)` | Byte array base64 helpers |
 | `host.utf8Encode(str)` / `host.utf8Decode(bytes)` | UTF-8 byte array helpers |
